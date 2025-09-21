@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ドローン版 現代制御シミュレータ</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Chosen Palette: Modern Tech -->
+    <!-- Application Structure Plan: ドローンの高度維持を題材に、現代制御の基本である状態フィードバックを体験させる。UIは既存シミュレータの構成を踏襲し、パラメータ調整、スコア機能、シナリオを継承。中心的なインタラクションは、状態フィードバックゲイン(k1, k2)の調整と、それに連動する「閉ループA行列」「応答グラフ」「状態軌跡（位相面図）」「ドローンアニメーション」の4つのリアルタイムな可視化。これにより、ユーザーは「ゲイン調整がシステムの内部構造（行列）を書き換え、その結果として振る舞い（応答）が変わる」という現代制御の核心を直感的に理解できる。 -->
+    <!-- Visualization & Content Choices:
+        - 状態方程式 -> Goal:現代制御の記述法理解 -> Viz:HTML/CSSによる行列表示 -> Interaction:なし -> Justification:システムの構造を数式として明確に提示するため。
+        - 閉ループA行列 -> Goal:制御によるシステム変化の可視化 -> Viz:動的テキスト -> Interaction:スライダーと連動して行列の要素がリアルタイムに変化 -> Justification:ユーザーの操作（ゲイン調整）が、システムの数学的記述そのものを変更していることを直接的に示すため、本シミュレータの核心的な体験となる。
+        - フィードバックゲイン(k1, k2) -> Goal:ユーザーによる自由な調整 -> Viz:スライダーと数値入力 -> Justification:直感的な操作でシステムの「性格」を自由にデザインする体験を提供するため。
+        - 応答グラフ（時間応答） -> Goal:システムの時間的振る舞いを可視化 -> Viz:Chart.js折れ線グラフ -> Interaction:動的更新 -> Justification:古典制御でも馴染みのある時間応答を示し、収束の速さや振動の有無を評価する基本的な指標となるため。
+        - 状態軌跡（位相面図） -> Goal:システムの状態遷移を可視化 -> Viz:Chart.js散布図 -> Interaction:動的更新 -> Justification:現代制御で重要な可視化手法。位置と速度の関係性をプロットすることで、振動（渦を巻く）や減衰（原点に収束）といったシステムの「性格」を俯瞰的に理解できるため。 -->
+    <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+    <style>
+        body {
+            font-family: 'Hiragino Sans', 'Meiryo', sans-serif;
+        }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            height: 350px;
+            max-height: 45vh;
+        }
+        #drone {
+            font-size: 40px;
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            transition: bottom 0.05s linear;
+        }
+        .matrix {
+            display: inline-grid;
+            grid-template-columns: auto auto;
+            gap: 0.5rem 1rem;
+            border-left: 2px solid;
+            border-right: 2px solid;
+            padding: 0.5rem 1rem;
+            border-color: #6b7280;
+            font-family: 'Courier New', monospace;
+        }
+         .matrix-vector {
+             display: inline-grid;
+             grid-template-columns: auto;
+             gap: 0.5rem;
+             border-left: 2px solid;
+             border-right: 2px solid;
+             padding: 0.5rem 1rem;
+             border-color: #6b7280;
+             font-family: 'Courier New', monospace;
+             text-align: center;
+        }
+    </style>
+</head>
+<body class="bg-stone-50 text-stone-800">
+
+    <header class="bg-white shadow-md sticky top-0 z-10">
+        <div class="container mx-auto px-6 py-4">
+            <h1 class="text-2xl font-bold text-purple-700">ドローン版 現代制御シミュレータ</h1>
+            <p class="text-stone-600 mt-1">状態フィードバックで、システムの「性格」をデザインしよう。</p>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-6 py-8">
+
+        <section id="concept" class="mb-12">
+            <h2 class="text-2xl font-semibold border-b-2 border-purple-200 pb-2 mb-4">1. 現代制御の考え方</h2>
+            <p class="mb-6">
+                PID制御が出力（高度）だけを見ていたのに対し、現代制御ではシステムの内部状態（**高度**と**速度**）をまとめて扱います。この「状態」がどう変化するかを行列で表し、フィードバックゲイン $k_1, k_2$ を調整することで、システムの「性格」そのものを設計します。
+            </p>
+             <div class="bg-white p-6 rounded-lg shadow-lg text-center">
+                <h3 class="text-xl font-semibold mb-4">状態方程式とブロック線図</h3>
+                <div class="flex items-center justify-center space-x-4 text-lg md:text-xl">
+                    <span class="font-bold">d/dt</span>
+                    <div class="matrix-vector"><span>y(t)</span><span>v(t)</span></div>
+                    <span>=</span>
+                    <div class="matrix"><span>0</span><span>1</span><span>0</span><span>-c/m</span></div>
+                    <div class="matrix-vector"><span>y(t)</span><span>v(t)</span></div>
+                    <span>+</span>
+                    <div class="matrix-vector"><span>0</span><span>1/m</span></div>
+                    <span>u(t)</span>
+                </div>
+                 <p class="mt-4 text-stone-600">
+                    ドローンの状態（高度y, 速度v）の変化は、上のような行列を使った方程式で表されます。
+                </p>
+                <div class="mt-4 p-4 bg-stone-50 rounded-lg">
+                    <div class="flex items-center justify-center space-x-2 text-sm sm:text-base">
+                        <span>目標値(r)</span>
+                        <span class="text-2xl font-light">→</span>
+                        <span class="text-3xl font-serif">⊕</span>
+                        <span class="text-2xl font-light">→</span>
+                        <span class="border-2 border-purple-400 rounded px-3 py-1 bg-purple-50">制御器 (K)</span>
+                        <span class="text-2xl font-light">→</span>
+                        <span class="border-2 border-red-400 rounded px-3 py-1 bg-red-50">ドローン (G)</span>
+                        <span class="text-2xl font-light">→</span>
+                        <span>状態 (x)</span>
+                    </div>
+                    <div class="flex justify-center mt-2">
+                        <div class="w-1/2 border-b-2 border-stone-400 h-6 relative">
+                            <div class="absolute left-0 -bottom-1 w-0 h-0 border-t-[6px] border-t-stone-400 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent"></div>
+                        </div>
+                    </div>
+                     <p class="font-bold">フィードバック</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="simulation" class="mb-12">
+            <h2 class="text-2xl font-semibold border-b-2 border-purple-200 pb-2 mb-4">2. シミュレーションで体験する</h2>
+            <div class="flex flex-col lg:flex-row gap-8">
+                <!-- Visuals -->
+                <div class="lg:flex-1 bg-white p-6 rounded-lg shadow-lg">
+                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h3 class="text-xl font-semibold mb-2 text-center">応答グラフ (時間 vs 高度)</h3>
+                            <div class="chart-container">
+                                <canvas id="responseChart"></canvas>
+                            </div>
+                        </div>
+                         <div>
+                             <h3 class="text-xl font-semibold mb-2 text-center">状態軌跡 (高度 vs 速度)</h3>
+                            <div class="chart-container">
+                                <canvas id="phasePortrait"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                     <div class="mt-2 text-base sm:text-lg text-center flex flex-wrap justify-center items-center">
+                        <div class="mx-2 my-1">
+                            <span>高度: </span>
+                            <span id="altitude-value" class="font-bold text-blue-600 tabular-nums w-20 inline-block text-left">0.00</span>
+                            <span class="text-sm">m</span>
+                        </div>
+                        <div class="mx-2 my-1">
+                            <span>偏差: </span>
+                            <span id="deviation-display-value" class="font-bold text-blue-600 tabular-nums w-20 inline-block text-left">+0.000</span>
+                            <span class="text-sm">m</span>
+                        </div>
+                        <div class="mx-2 my-1">
+                            <span>推力: </span>
+                            <span id="control-input-value" class="font-bold text-red-600 tabular-nums w-28 inline-block text-left">+0.0% (+0.0N)</span>
+                        </div>
+                     </div>
+                     <h3 class="text-xl font-semibold my-4 text-center">ドローンの動き</h3>
+                     <div id="animation-container" class="relative w-24 h-96 mx-auto bg-sky-100 rounded-lg overflow-hidden border">
+                        <div id="target-zone" class="absolute w-full bg-green-500/20"></div>
+                        <div id="target-marker-line" class="absolute w-full border-t-2 border-dashed border-green-500"></div>
+                        <div id="drone" style="bottom: 0;">🚁</div>
+                        <div class="absolute bottom-1 right-1 text-xs text-stone-500">0m</div>
+                        <div class="absolute top-1 right-1 text-xs text-stone-500">40m</div>
+                     </div>
+                </div>
+                <!-- Controls -->
+                <div class="lg:w-96 bg-white p-6 rounded-lg shadow-lg">
+                    <h3 class="text-xl font-semibold mb-4">パラメータ設定</h3>
+                    <div id="pid-game-info" class="mb-4 p-3 bg-purple-50 rounded-lg text-center">
+                        <div class="text-sm text-stone-500">総合スコア</div>
+                        <div id="pid-game-score" class="text-2xl font-bold text-purple-700">0</div>
+                        <div id="pid-game-result" class="mt-2 text-sm font-bold text-purple-800 h-6 flex justify-around"></div>
+                    </div>
+                    
+                    <div class="mb-6">
+                        <div class="flex justify-between items-center mb-1">
+                             <label for="k1-slider" class="font-medium">高度ゲイン (k₁):</label>
+                             <input type="number" id="k1-input" min="0" max="30" step="0.1" value="10.0" class="w-20 rounded border-stone-300 text-center">
+                        </div>
+                        <input type="range" id="k1-slider" min="0" max="30" step="0.1" value="10.0" class="w-full h-2 bg-stone-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+
+                    <div class="mb-6">
+                        <div class="flex justify-between items-center mb-1">
+                            <label for="k2-slider" class="font-medium">速度ゲイン (k₂):</label>
+                            <input type="number" id="k2-input" min="0" max="30" step="0.1" value="5.0" class="w-20 rounded border-stone-300 text-center">
+                        </div>
+                        <input type="range" id="k2-slider" min="0" max="30" step="0.1" value="5.0" class="w-full h-2 bg-stone-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+                    
+                    <div class="mt-6 bg-stone-100 p-4 rounded-lg text-center border">
+                        <h4 class="font-semibold text-lg mb-2">設計されたA行列</h4>
+                         <div class="flex items-center justify-center space-x-4 text-lg">
+                            <div class="matrix">
+                                <span>0</span><span>1</span>
+                                <span id="a21" class="font-bold text-purple-700">-20.0</span><span id="a22" class="font-bold text-purple-700">-10.4</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button id="run-button" class="w-full bg-purple-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-purple-700 transition duration-300 mt-6">
+                        シミュレーション実行
+                    </button>
+                     <div id="score-history" class="mt-4 text-left">
+                        <div class="flex justify-between items-center mb-2">
+                            <h4 class="font-semibold">スコア履歴 (最新10回)</h4>
+                            <button id="reset-scores-btn" class="text-xs text-purple-600 hover:text-purple-800 underline">リセット</button>
+                        </div>
+                        <ol id="score-list" class="list-decimal list-inside text-sm text-stone-600 h-24 overflow-y-auto bg-stone-50 p-2 rounded"></ol>
+                        <div id="average-score-display" class="mt-2 text-center font-bold">平均スコア: --</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <section class="mb-12">
+            <button id="toggle-scenarios-btn" class="w-full text-left font-semibold text-xl text-purple-800 p-3 bg-purple-100 rounded-lg hover:bg-purple-200 transition">
+                シナリオを開く ▼
+            </button>
+            <div id="scenarios-container" class="hidden mt-4">
+                <p class="mb-6">
+                    ボタンを押して、典型的なシステムの「性格」を観察してみましょう。状態軌跡に注目です。
+                </p>
+                <div class="flex flex-wrap gap-4 mb-6">
+                    <button data-k1="25" data-k2="1" class="scenario-btn bg-white border border-stone-300 px-4 py-2 rounded-lg hover:bg-stone-100 hover:border-purple-500 transition">シナリオ1: 不足減衰 (振動的)</button>
+                    <button data-k1="5" data-k2="5" class="scenario-btn bg-white border border-stone-300 px-4 py-2 rounded-lg hover:bg-stone-100 hover:border-purple-500 transition">シナリオ2: 臨界減衰 (理想的)</button>
+                    <button data-k1="2" data-k2="5" class="scenario-btn bg-white border border-stone-300 px-4 py-2 rounded-lg hover:bg-stone-100 hover:border-purple-500 transition">シナリオ3: 過減衰 (緩慢)</button>
+                </div>
+                <div id="scenario-explanation" class="bg-purple-50 p-6 rounded-lg border border-purple-200 min-h-[100px]">
+                </div>
+            </div>
+        </section>
+    </main>
+    
+    <footer class="bg-white mt-12 py-6 border-t">
+        <div class="container mx-auto px-6 text-center text-stone-500">
+            <p>&copy; 2025 Interactive Control Simulator. All Rights Reserved.</p>
+        </div>
+    </footer>
+
+    <script>
+        const controls = {
+            k1: { slider: document.getElementById('k1-slider'), input: document.getElementById('k1-input') },
+            k2: { slider: document.getElementById('k2-slider'), input: document.getElementById('k2-input') },
+        };
+
+        const runButton = document.getElementById('run-button');
+        const scenarioButtons = document.querySelectorAll('.scenario-btn');
+        const responseChartCanvas = document.getElementById('responseChart');
+        const phasePortraitCanvas = document.getElementById('phasePortrait');
+        const droneEl = document.getElementById('drone');
+        const resetScoresBtn = document.getElementById('reset-scores-btn');
+        const explanationDiv = document.getElementById('scenario-explanation');
+        const toggleScenariosBtn = document.getElementById('toggle-scenarios-btn');
+        const scenariosContainer = document.getElementById('scenarios-container');
+        const a21_el = document.getElementById('a21');
+        const a22_el = document.getElementById('a22');
+        const altitudeValueEl = document.getElementById('altitude-value');
+        const deviationDisplayValueEl = document.getElementById('deviation-display-value');
+        const controlInputValueEl = document.getElementById('control-input-value');
+
+
+        let responseChart = null;
+        let phasePortrait = null;
+        let animationFrameId = null;
+        let scoreHistory = [];
+        const targetAltitude = 10.0;
+        const targetZoneThreshold = 1.0;
+        const maxThrust = 20.0;
+
+        const explanations = {
+            'default': { title: '解説', text: '上のボタンを押して、各シナリオの解説を表示します。' },
+            's1': { title: 'シナリオ1: 不足減衰 (振動的)', text: 'k1(高度ゲイン)がk2(速度ゲイン)に比べて強すぎる状態です。急いで戻ろうとするあまり、目標を行き過ぎて振動します。状態軌跡は、原点に向かって渦を巻きながら収束していきます。' },
+            's2': { title: 'シナリオ2: 臨界減衰 (理想的)', text: '2つのゲインのバランスが取れている状態です。振動することなく、速やかに目標に収束します。状態軌跡は、原点に向かってほぼ直線的に進んでいきます。' },
+            's3': { title: 'シナリオ3: 過減衰 (緩慢)', text: 'k2(速度ゲイン)が強すぎる状態です。動きが慎重すぎて、目標にたどり着くのが非常に遅くなります。状態軌跡は、まず速度がゼロに近づき、その後ゆっくりと位置がゼロに収束していきます。' },
+        };
+
+        function updateMatrixDisplay(){
+            const k1 = parseFloat(controls.k1.input.value);
+            const k2 = parseFloat(controls.k2.input.value);
+            const m = 0.5;
+            const c = 0.2;
+            a21_el.textContent = (-k1 / m).toFixed(1);
+            a22_el.textContent = ((-k2 -c) / m).toFixed(1);
+        }
+
+        function setupControlBindings(key) {
+            const { slider, input } = controls[key];
+            slider.addEventListener('input', (e) => {
+                input.value = parseFloat(e.target.value).toFixed(1);
+                updateMatrixDisplay();
+            });
+            input.addEventListener('change', (e) => {
+                let value = parseFloat(e.target.value);
+                const min = parseFloat(slider.min);
+                const max = parseFloat(slider.max);
+                if (isNaN(value)) value = slider.value;
+                value = Math.max(min, Math.min(max, value));
+                e.target.value = value.toFixed(1);
+                slider.value = value;
+                updateMatrixDisplay();
+            });
+        }
+        
+        function runSimulation() {
+            const k1 = parseFloat(controls.k1.input.value);
+            const k2 = parseFloat(controls.k2.input.value);
+            const m = 0.5;
+            const g = 9.8;
+            const c = 0.2;
+            
+            let y = 0.0, vy = 0.0;
+            
+            const dt = 0.01;
+            const duration = 20.0;
+            const steps = duration / dt;
+            let timeInZone = 0;
+            let totalControlVariation = 0;
+
+            const timeData = [], altitudeData = [], velocityData = [], targetData = [], controlInputData = [];
+
+            for (let i = 0; i <= steps; i++) {
+                const currentTime = i * dt;
+                timeData.push(currentTime);
+                altitudeData.push(y);
+                velocityData.push(vy);
+                targetData.push(targetAltitude);
+
+                if (Math.abs(targetAltitude - y) <= targetZoneThreshold) {
+                    timeInZone += dt;
+                }
+
+                const error = targetAltitude - y;
+                let u = k1 * error - k2 * vy + (m*g);
+                
+                const clipped_u = Math.max(0, Math.min(u, maxThrust));
+                controlInputData.push(clipped_u);
+                
+                if (i > 0) {
+                    totalControlVariation += Math.abs(clipped_u - controlInputData[i-1]);
+                }
+
+                const resistanceForce = -c * vy;
+                const a = (clipped_u - m * g + resistanceForce) / m;
+                vy += a * dt;
+                y += vy * dt;
+                if(y < 0) { y = 0; vy = 0;}
+            }
+            
+            const timeScore = (timeInZone / duration) * 100;
+            const finalError = Math.abs(targetAltitude - y);
+            const errorPenalty = Math.min(50, finalError * 5); 
+            const stabilityPenalty = Math.min(50, totalControlVariation / 50);
+            const finalScore = Math.round(Math.max(0, timeScore - errorPenalty - stabilityPenalty));
+
+            document.getElementById('pid-game-score').textContent = finalScore;
+            document.getElementById('pid-game-result').innerHTML = `(滞在:${Math.round(timeScore)} - 偏差減点:${Math.round(errorPenalty)} - 安定性減点:${Math.round(stabilityPenalty)})`;
+
+            scoreHistory.push({ score: finalScore, k1, k2 });
+            if (scoreHistory.length > 10) scoreHistory.shift();
+            updateScoreHistoryDisplay();
+
+            updateChart(timeData, altitudeData, targetData, velocityData);
+            startAnimation(timeData, altitudeData, controlInputData);
+        }
+        
+        function updateScoreHistoryDisplay() {
+            const scoreListEl = document.getElementById('score-list');
+            const averageScoreEl = document.getElementById('average-score-display');
+            scoreListEl.innerHTML = ''; 
+
+            if (scoreHistory.length === 0) {
+                scoreListEl.innerHTML = '<li class="text-stone-400">まだ記録がありません</li>';
+                averageScoreEl.textContent = '平均スコア: --';
+                return;
+            }
+
+            [...scoreHistory].reverse().forEach(record => {
+                const li = document.createElement('li');
+                li.innerHTML = `スコア: <span class="font-bold">${record.score}点</span> (k₁:${record.k1}, k₂:${record.k2})`;
+                scoreListEl.appendChild(li);
+            });
+
+            const totalScore = scoreHistory.reduce((sum, record) => sum + record.score, 0);
+            const averageScore = totalScore / scoreHistory.length;
+            averageScoreEl.textContent = `平均スコア: ${averageScore.toFixed(1)}点`;
+        }
+
+        function startAnimation(timeData, altitudeData, controlInputData) {
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+
+            const duration = timeData[timeData.length - 1] * 1000;
+            let startTime = null;
+            
+            function animate(timestamp) {
+                if (!startTime) startTime = timestamp;
+                const elapsedTime = timestamp - startTime;
+                const currentSimTime = elapsedTime / 1000;
+                const dataIndex = Math.min(Math.floor(currentSimTime / 0.01), altitudeData.length - 1);
+                
+                const currentAltitude = altitudeData[dataIndex];
+                const altPercent = (currentAltitude / 40) * 100;
+                droneEl.style.bottom = `calc(${altPercent}% - 20px)`;
+                
+                altitudeValueEl.textContent = currentAltitude.toFixed(2);
+                const deviation = targetAltitude - currentAltitude;
+                deviationDisplayValueEl.textContent = (deviation >=0 ? '+' : '') + deviation.toFixed(3);
+                
+                const currentControlInput = controlInputData[dataIndex];
+                const thrustPercentage = (currentControlInput / maxThrust) * 100;
+                controlInputValueEl.textContent = (thrustPercentage >= 0 ? '+' : '') + thrustPercentage.toFixed(1) + `% (${currentControlInput.toFixed(1)}N)`;
+
+                if (elapsedTime >= duration) {
+                    cancelAnimationFrame(animationFrameId);
+                } else {
+                    animationFrameId = requestAnimationFrame(animate);
+                }
+            }
+            animationFrameId = requestAnimationFrame(animate);
+        }
+
+        function updateChart(time, altitude, target, velocity) {
+            if (responseChart) responseChart.destroy();
+            if (phasePortrait) phasePortrait.destroy();
+
+            const responseCtx = responseChartCanvas.getContext('2d');
+            responseChart = new Chart(responseCtx, {
+                type: 'line',
+                data: {
+                    labels: time,
+                    datasets: [
+                        { label: 'ドローンの高度 (m)', data: altitude, borderColor: 'rgb(129, 140, 248)', borderWidth: 2, pointRadius: 0, tension: 0.1 },
+                        { label: '目標高度 (m)', data: target, borderColor: 'rgb(234, 179, 8)', borderWidth: 2, pointRadius: 0, borderDash: [5, 5] },
+                    ]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    scales: {
+                        x: { type: 'linear', title: { display: true, text: '時間 (s)' } },
+                        y: { type: 'linear', position: 'left', title: { display: true, text: '高度 (m)' }, min: 0, max: 40 },
+                    },
+                    plugins: { legend: { display: false } }
+                }
+            });
+
+            const phaseCtx = phasePortraitCanvas.getContext('2d');
+            const dataPoints = altitude.map((p, i) => ({ x: p - targetAltitude, y: velocity[i] }));
+            phasePortrait = new Chart(phaseCtx, {
+                type: 'scatter',
+                data: {
+                    datasets: [{
+                        label: '状態軌跡',
+                        data: dataPoints,
+                        borderColor: 'rgb(129, 140, 248)',
+                        backgroundColor: 'rgba(129, 140, 248, 0.5)',
+                        showLine: true,
+                        pointRadius: 0,
+                        tension: 0.1
+                    }]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    scales: {
+                        x: { type: 'linear', position: 'bottom', title: { display: true, text: '偏差 (m)' } },
+                        y: { title: { display: true, text: '速度 (m/s)' } }
+                    },
+                     plugins: { legend: { display: false } }
+                }
+            });
+        }
+        
+        function updateExplanation(scenarioKey) {
+            const content = explanations[scenarioKey];
+            explanationDiv.innerHTML = `<h4 class="font-bold text-lg text-purple-800 mb-2">${content.title}</h4><p>${content.text}</p>`;
+        }
+        
+        // Event Listeners
+        Object.keys(controls).forEach(key => setupControlBindings(key));
+        runButton.addEventListener('click', runSimulation);
+        resetScoresBtn.addEventListener('click', () => {
+            scoreHistory = [];
+            updateScoreHistoryDisplay();
+        });
+        toggleScenariosBtn.addEventListener('click', () => {
+            const isHidden = scenariosContainer.classList.toggle('hidden');
+            toggleScenariosBtn.textContent = isHidden ? 'シナリオを開く ▼' : 'シナリオを閉じる ▲';
+        });
+        scenarioButtons.forEach((button) => {
+            button.addEventListener('click', () => {
+                const scenarioData = {
+                    k1: button.dataset.k1,
+                    k2: button.dataset.k2,
+                };
+                
+                Object.keys(scenarioData).forEach(key => {
+                    if (controls[key] && scenarioData[key] !== undefined) {
+                        controls[key].slider.value = scenarioData[key];
+                        controls[key].input.value = parseFloat(scenarioData[key]).toFixed(1);
+                    }
+                });
+                
+                updateMatrixDisplay();
+                runSimulation();
+                const scenarioIndex = Array.from(scenarioButtons).indexOf(button);
+                updateExplanation(`s${scenarioIndex + 1}`);
+            });
+        });
+        
+        window.addEventListener('load', () => {
+            const targetZoneEl = document.getElementById('target-zone');
+            const targetMarkerLine = document.getElementById('target-marker-line');
+            
+            const maxAltitude = 40.0;
+            const targetPercent = (targetAltitude / maxAltitude) * 100;
+            const zoneHeightPercent = (targetZoneThreshold * 2 / maxAltitude) * 100;
+
+            targetMarkerLine.style.bottom = `${targetPercent}%`;
+            targetZoneEl.style.height = `${zoneHeightPercent}%`;
+            targetZoneEl.style.bottom = `calc(${targetPercent}% - ${zoneHeightPercent / 2}%)`;
+
+            updateMatrixDisplay();
+            runSimulation();
+            updateExplanation('default');
+        });
+    </script>
+</body>
+</html>
+
